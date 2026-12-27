@@ -1,0 +1,21 @@
+groups:
+  - name: demo-app
+    rules:
+      - alert: AppDown
+        expr: up{job="demo-app"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "demo-app target is down"
+      - alert: HighLatencyP95
+        expr: histogram_quantile(0.95, sum(rate(demo_request_seconds_bucket[5m])) by (le)) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 latency above 500ms"
+      - alert: HighNodeCPU
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "CPU above 80% on {{ $labels.instance }}"

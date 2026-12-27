@@ -1,0 +1,65 @@
+pipeline {
+  agent any
+  options { timestamps(); disableConcurrentBuilds() }
+  parameters {
+    booleanParam(name: 'APPLY', defaultValue: false, description: 'Run terraform apply after approval')
+    booleanParam(name: 'DESTROY', defaultValue: false, description: 'Run terraform destroy')
+  }
+  environment {
+    AWS_DEFAULT_REGION = 'ap-south-1'
+    TF_IN_AUTOMATION   = 'true'
+  }
+  stages {
+    stage('Lint') {
+      parallel {
+        stage('Terraform fmt') {
+          steps { dir('terraform') { sh 'terraform fmt -check -recursive' } }
+        }
+        stage('Ansible lint') {
+          steps { sh 'ansible-lint ansible/ || true' }
+        }
+        stage('Python tests') {
+          steps { sh 'python3 -m py_compile app/app.py' }
+        }
+      }
+    }
+    stage('Terraform init and validate') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'aws-creds', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+          dir('terraform') {
+            sh 'terraform init -input=false'
+            sh 'terraform validate'
+          }
+        }
+      }
+    }
+    stage('Plan') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'aws-creds', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+          dir('terraform') { sh 'terraform plan -input=false -out=tfplan' }
+        }
+      }
+    }
+    stage('Approval') {
+      when { expression { params.APPLY || params.DESTROY } }
+      steps { input message: 'Apply this plan?', ok: 'Approve' }
+    }
+    stage('Apply') {
+      when { expression { params.APPLY && !params.DESTROY } }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'aws-creds', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+          dir('terraform') { sh 'terraform apply -input=false tfplan' }
+        }
+      }
+    }
+    stage('Destroy') {
+      when { expression { params.DESTROY } }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'aws-creds', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+          dir('terraform') { sh 'terraform destroy -input=false -auto-approve' }
+        }
+      }
+    }
+  }
+  post { always { cleanWs() } }
+}
